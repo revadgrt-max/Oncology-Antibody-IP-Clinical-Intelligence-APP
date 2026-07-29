@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { correctTranscript, pickBestAlternative } from "@/lib/voiceVocabulary";
 
 /**
  * Drives both the Web Speech API (for the actual transcript) and a raw
@@ -18,7 +19,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   aborted: "Voice input was cancelled.",
 };
 
-export function useVoiceInput(onTranscript: (text: string) => void) {
+// If "no-speech" fires before any speech was ever heard, Chrome's mic often
+// just hadn't warmed up yet -- silently retry once instead of surfacing an error.
+const NO_SPEECH_AUTO_RETRIES = 1;
+
+export function useVoiceInput(onTranscript: (text: string, isFinal: boolean) => void) {
   const [listening, setListening] = useState(false);
   const [level, setLevel] = useState(0); // smoothed 0..1 amplitude
   const [supported, setSupported] = useState(true);
@@ -31,6 +36,9 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
   const rafRef = useRef<number | null>(null);
   const levelRef = useRef(0);
   const manualStopRef = useRef(false);
+  const retriesLeftRef = useRef(NO_SPEECH_AUTO_RETRIES);
+  const heardSpeechRef = useRef(false);
+  const retryPendingRef = useRef(false);
 
   const stop = useCallback((manual = false) => {
     manualStopRef.current = manual;
@@ -64,14 +72,47 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
     }
     const recognition = new SpeechRecognition();
     recognition.continuous = false;
-    recognition.interimResults = false;
+    // Interim results let the input box update live as the user speaks, and
+    // requesting several alternatives lets us pick the one that best matches
+    // known oncology/IP vocabulary instead of always trusting the top guess.
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 5;
     recognition.lang = "en-US";
     recognition.onresult = (event: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
       setError(null);
-      onTranscript(event.results[0][0].transcript);
+      let isFinal = false;
+      let transcript = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (result.isFinal) {
+          isFinal = true;
+          heardSpeechRef.current = true;
+          const alternatives: string[] = Array.from(result).map((alt: any) => alt.transcript); // eslint-disable-line @typescript-eslint/no-explicit-any
+          transcript += pickBestAlternative(alternatives);
+        } else {
+          transcript += result[0].transcript;
+        }
+      }
+      onTranscript(isFinal ? correctTranscript(transcript) : transcript, isFinal);
     };
-    recognition.onend = () => stop();
+    recognition.onend = () => {
+      if (retryPendingRef.current) {
+        retryPendingRef.current = false;
+        try {
+          recognition.start();
+          return;
+        } catch {
+          // fall through -- treat as a normal stop
+        }
+      }
+      stop();
+    };
     recognition.onerror = (event: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (event?.error === "no-speech" && !heardSpeechRef.current && retriesLeftRef.current > 0 && !manualStopRef.current) {
+        retriesLeftRef.current -= 1;
+        retryPendingRef.current = true;
+        return; // recognition will stop itself and onend will restart it
+      }
       if (!manualStopRef.current && event?.error !== "aborted") {
         setError(ERROR_MESSAGES[event?.error] ?? `Voice input error: ${event?.error ?? "unknown"}.`);
       }
@@ -106,6 +147,9 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
   const start = useCallback(async () => {
     if (!recognitionRef.current) return;
     manualStopRef.current = false;
+    retriesLeftRef.current = NO_SPEECH_AUTO_RETRIES;
+    heardSpeechRef.current = false;
+    retryPendingRef.current = false;
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });

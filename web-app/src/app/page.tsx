@@ -53,9 +53,9 @@ export default function HomePage() {
     }
   }
 
-  const { listening, level, supported, error: voiceError, toggle } = useVoiceInput((transcript) => {
+  const { listening, level, supported, error: voiceError, toggle } = useVoiceInput((transcript, isFinal) => {
     setQuery(transcript);
-    submitQuery(transcript);
+    if (isFinal) submitQuery(transcript);
   });
 
   return (
