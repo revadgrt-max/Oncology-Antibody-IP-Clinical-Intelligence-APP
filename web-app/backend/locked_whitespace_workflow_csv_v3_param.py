@@ -15,7 +15,7 @@ v3 x-axis contract (the decider is deterministic; the LLM can only ratchet UP):
     L2  FORMAT / conjugation target x THIS modality                          weight 0.25
     L3  USE / combination    target x modality, CONFINED TO INDICATION       weight 0.20
                              (+IO nodes -> combination claim space)
-  Each layer is a log10(count)/scale density of its own claims-grounded patent slice, so
+    Each layer is a log10(1 + count)/scale density of its own claims-grounded patent slice, so
   "same CSV + same query + same weights/scales -> same X" holds, every run.
 
   THEN the LLM acts ONLY as a one-way FLOOR CHECK over the verbatim claim text:
@@ -320,7 +320,7 @@ def crowding_from_count(total: Optional[int], *, scale: float = 5.0) -> Optional
 #
 #   X_det = max( 0.55*L1 + 0.25*L2 + 0.20*L3 ,  L1 )      # L1 also a hard floor
 #
-# Each layer is a log10(count)/scale density of its own claims-grounded patent slice, so
+# Each layer is a log10(1 + count)/scale density of its own claims-grounded patent slice, so
 # "same CSV + same query + same weights -> same X" holds. Tune weights/scales in ONE place.
 FTO_W_L1, FTO_W_L2, FTO_W_L3 = 0.55, 0.25, 0.20      # epitope / format / use weights (sum=1.0)
 FTO_L1_IS_HARD_FLOOR = True                          # a locked epitope can't read as open
@@ -336,10 +336,10 @@ _IO_COMBO_TERMS = ("durvalumab", "pembroli", "nivolu", "atezoli", "pd-1", "pd1",
 
 
 def fto_layer_density(count: Optional[int], *, scale: float) -> float:
-    """Deterministic per-layer density in [0,1]: log10(count)/scale, clamped. 0 -> 0.0."""
+    """Deterministic per-layer density in [0,1]: log10(1 + count)/scale, clamped."""
     if not count:
         return 0.0
-    return round(max(0.0, min(1.0, math.log10(count) / scale)), 3)
+    return round(max(0.0, min(1.0, math.log10(1 + count) / scale)), 3)
 
 
 # --- 1.3  node model + 2x2 placement ---------------------------------------
