@@ -26,9 +26,31 @@ const CORRECTIONS: [RegExp, string][] = [
   [/\bclaudin\s*18\s*(?:point|dot)\s*2\b/gi, "CLDN18.2"],
   [/\bc\s*l\s*d\s*n\s*18\.?2\b/gi, "CLDN18.2"],
   [/\bctla[\s-]*(?:4|four)\b/gi, "CTLA-4"],
+  // Compound CD symbol (letter suffix) must be corrected before the bare-number
+  // CD rule below, else the trailing letter is left dangling as its own word.
+  [/\bcd\s*(?:79)\s*b\b/gi, "CD79b"],
   [/\bcd\s*(\d{1,3})\b/gi, "CD$1"],
   [/\bpd[\s-]*(?:l\s*1|one)\b/gi, "PD-L1"],
   [/\bpd[\s-]*(?:1|one)\b/gi, "PD-1"],
+  // Other frequently-queried oncology antibody targets (top targets by patent/
+  // trial volume in the current dataset -- see /memories/repo/vercel_deployment.md)
+  // that split across separate spoken words/digits and need re-joining.
+  [/\btrop[\s-]*(?:2|two)\b/gi, "TROP-2"],
+  [/\bvegfr[\s-]*(?:2|two)\b/gi, "VEGFR2"],
+  [/\blag[\s-]*(?:3|three)\b/gi, "LAG-3"],
+  [/\bb\s*c\s*l[\s-]*(?:2|two)\b/gi, "BCL-2"],
+  [/\btim[\s-]*(?:3|three)\b/gi, "TIM-3"],
+  [/\bigf[\s-]*(?:1|one)[\s-]*r\b/gi, "IGF-1R"],
+  [/\bsirp[\s-]*alpha\b/gi, "SIRP-alpha"],
+  [/\bep\s*cam\b/gi, "EpCAM"],
+  [/\bror[\s-]*(?:1|one)\b/gi, "ROR1"],
+  [/\bfolr[\s-]*(?:1|one)\b/gi, "FOLR1"],
+  [/\bg\s*p\s*c[\s-]*(?:3|three)\b/gi, "GPC3"],
+  [/\bo\s*x[\s-]*(?:40|forty)\b/gi, "OX40"],
+  [/\bg\s*p\s*r\s*c[\s-]*(?:5|five)\s*d\b/gi, "GPRC5D"],
+  [/\bc\s*e\s*a\s*c\s*a\s*m[\s-]*(?:5|five)\b/gi, "CEACAM5"],
+  [/\bnectin[\s-]*(?:4|four)\b/gi, "NECTIN4"],
+  [/\bt\s*c\s*r\b/gi, "TCR"],
   // Common IP/clinical abbreviations spelled out letter by letter.
   [/\bf\s*t\s*o\b/gi, "FTO"],
   [/\bi\s*p\b/gi, "IP"],
@@ -54,6 +76,53 @@ const VOCAB_TOKENS = [
   "cd25",
   "pd-1",
   "pd-l1",
+  // Other top-volume targets in the current dataset -- included so the
+  // ranker rewards alternatives that already got these right, even without
+  // a phonetic CORRECTIONS rewrite rule.
+  "egfr",
+  "vegf",
+  "vegfr2",
+  "bcma",
+  "met",
+  "tcr",
+  "kras",
+  "trop-2",
+  "cd47",
+  "cd137",
+  "cd19",
+  "cd20",
+  "cd22",
+  "cd30",
+  "cd33",
+  "cd38",
+  "cd40",
+  "cd70",
+  "cd73",
+  "cd79b",
+  "cd123",
+  "btk",
+  "tigit",
+  "lag-3",
+  "cea",
+  "mesothelin",
+  "bcl-2",
+  "alk",
+  "psma",
+  "gd2",
+  "muc16",
+  "muc1",
+  "nectin4",
+  "igf-1r",
+  "gpc3",
+  "gprc5d",
+  "epcam",
+  "sirp-alpha",
+  "ror1",
+  "ceacam5",
+  "folr1",
+  "ox40",
+  "tim-3",
+  "fap",
   "fto",
   "ip",
   "adc",
@@ -76,12 +145,18 @@ export function correctTranscript(text: string): string {
   return result;
 }
 
+// Precompiled once (not per call) since VOCAB_TOKENS is static; word-boundary
+// matching avoids short tokens (e.g. "met", "ip", "cea") spuriously matching
+// inside unrelated common words ("method", "trip", "ocean") and skewing scores.
+const VOCAB_TOKEN_PATTERNS = VOCAB_TOKENS.map(
+  (token) => new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i"),
+);
+
 /** Counts how many known domain vocabulary tokens appear in a (corrected) string. */
 function vocabScore(text: string): number {
-  const lower = text.toLowerCase();
   let score = 0;
-  for (const token of VOCAB_TOKENS) {
-    if (lower.includes(token)) score += 1;
+  for (const pattern of VOCAB_TOKEN_PATTERNS) {
+    if (pattern.test(text)) score += 1;
   }
   return score;
 }
