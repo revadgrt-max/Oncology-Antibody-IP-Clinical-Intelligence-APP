@@ -80,13 +80,38 @@ def _in_indication(row, terms):
     return any(t in ind for t in terms)
 
 
+def _base_antigen_components(key, payload_short):
+    """Base antigen component(s) for EPITOPE-level crowding pooling: strips a
+    trailing '-<payload_short>' suffix (exact match, same convention as the
+    ip_landscape_v2 report's payload_stripped CTE fix) then splits on '|' for
+    bispecifics. A patent that locks up an antibody's binding domain (e.g. an
+    anti-HER2 antibody) is FTO risk for ANY payload/format built on that same
+    antibody, so epitope crowding must be pooled by base antigen, not by the
+    exact (often payload- or bispecific-suffixed) target_harmonized string."""
+    k = key
+    p = norm_key(payload_short) if payload_short else ""
+    if p and k.endswith("-" + p):
+        k = k[: -(len(p) + 1)]
+    return [a.strip() for a in k.split("|") if a.strip()] or [key]
+
+
 def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
-    """One pass over the IP master. Returns by_target[key] with a cross-modality
-    lock count (L1) and per-modality grounded / use counts (L2 / L3)."""
+    """One pass over the IP master. Returns (idx, epitope_lock, key_components):
+    idx            -- by_target[key] with a cross-modality lock count (L1,
+                      exact target_harmonized match) and per-modality
+                      grounded / use counts (L2 / L3).
+    epitope_lock   -- base-antigen-pooled lock count (L1 pooled across every
+                      payload/bispecific variant sharing that base antigen) --
+                      see _base_antigen_components.
+    key_components -- key -> list of base antigen component(s), cached so
+                      run() can look up a node's own pooled epitope lock.
+    """
     idx = defaultdict(lambda: {"lock": 0, "grounded_all": 0, "broad": 0,
                                "by_mod": defaultdict(lambda: {"grounded": 0, "l3": 0}),
                                "modalities": set(), "key_patent": None,
                                "assignee": None, "recent_apd": ""})
+    epitope_lock = defaultdict(int)
+    key_components = {}
     n = 0
     with open(ip_csv, newline="", encoding="utf-8", errors="replace") as f:
         for r in csv.DictReader(f):
@@ -94,6 +119,10 @@ def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
             key = norm_key(r.get(key_col) or r.get("target") or "")
             if not key:
                 continue
+            components = key_components.get(key)
+            if components is None:
+                components = _base_antigen_components(key, r.get("payload_short"))
+                key_components[key] = components
             mod = (str(r.get(mod_col, "")).strip().upper() or "UNSPEC")
             apd = W._ip_apd(r)
             dated = bool(apd) and apd <= cut
@@ -105,7 +134,9 @@ def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
                 continue
             b["grounded_all"] += 1
             if W._is_locking_claim(r):
-                b["lock"] += 1                                  # L1: cross-modality
+                b["lock"] += 1                                  # L1: cross-modality (exact key)
+                for c in components:
+                    epitope_lock[c] += 1                         # L1: pooled by base antigen
             m = b["by_mod"][mod]
             m["grounded"] += 1                                  # L2: this modality
             if _in_indication(r, indication_terms) and W._is_use_combo(r):
@@ -116,14 +147,18 @@ def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
                 b["assignee"] = next((a.strip() for a in str(r.get("current_assignee", "")).split("|")
                                       if a.strip()), None)
     print(f"    [ip] {n} patent rows -> {len(idx)} harmonized targets", file=sys.stderr)
-    return idx
+    return idx, epitope_lock, key_components
 
 
-def fto_x(ipb, mod=None):
+def fto_x(ipb, mod=None, epitope_lock=0):
     """Deterministic X (same density fn, weights, scales, hard floor as v3).
     mod=None -> modality-collapsed (L2 = all grounded, L3 = sum over modalities).
-    mod set  -> that modality's L2/L3; L1 stays cross-modality."""
-    n_l1 = ipb["lock"]
+    mod set  -> that modality's L2/L3; L1 stays cross-modality.
+    epitope_lock -- base-antigen-pooled lock count for this node (see
+    build_ip_index); L1 uses whichever is higher, the exact-key lock count or
+    the pooled base-antigen count, since a patent locking the shared antigen
+    binding domain is FTO risk regardless of this node's own payload/format."""
+    n_l1 = max(ipb["lock"], epitope_lock)
     if mod is None:
         n_l2 = ipb["grounded_all"]
         n_l3 = sum(m["l3"] for m in ipb["by_mod"].values())
@@ -218,7 +253,7 @@ def run(ip_csv, clin_csv, as_of, indication_terms, outdir, key_col, mod_col,
     cut = as_of.replace("-", "")
     mode = "target x modality" if by_modality else "target (modality-collapsed)"
     print(f"\nMULTI-TARGET white-space (deterministic) — as of {as_of} — mode: {mode}", file=sys.stderr)
-    ip = build_ip_index(ip_csv, cut=cut, indication_terms=indication_terms,
+    ip, epitope_lock, key_components = build_ip_index(ip_csv, cut=cut, indication_terms=indication_terms,
                         key_col=key_col, mod_col=mod_col)
     clin = build_clin_index(clin_csv, cut=cut, key_col=key_col, mod_col=mod_col)
 
@@ -263,7 +298,8 @@ def run(ip_csv, clin_csv, as_of, indication_terms, outdir, key_col, mod_col,
         if ipb is None:
             x = None; l1 = l2 = l3 = 0.0; lock = 0; xstatus = "UNRESOLVED_no_grounded_patents"
         else:
-            x, l1, l2, l3, lock, xstatus = fto_x(ipb, mod=m)
+            node_epitope_lock = max((epitope_lock.get(c, 0) for c in key_components.get(t, [t])), default=0)
+            x, l1, l2, l3, lock, xstatus = fto_x(ipb, mod=m, epitope_lock=node_epitope_lock)
         trials = clin.get(t, {}).get(m, {"trials": [], "n": 0}) if by_modality else \
             {"trials": [tr for mm in clin.get(t, {}).values() for tr in mm["trials"]],
              "n": sum(mm["n"] for mm in clin.get(t, {}).values())}

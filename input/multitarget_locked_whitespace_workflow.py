@@ -92,13 +92,38 @@ def _in_indication(row, terms):
     return any(t in ind for t in terms)
 
 
+def _base_antigen_components(key, payload_short):
+    """Base antigen component(s) for EPITOPE-level crowding pooling: strips a
+    trailing '-<payload_short>' suffix (exact match, same convention as the
+    ip_landscape_v2 report's payload_stripped CTE fix) then splits on '|' for
+    bispecifics. A patent that locks up an antibody's binding domain (e.g. an
+    anti-HER2 antibody) is FTO risk for ANY payload/format built on that same
+    antibody, so epitope crowding must be pooled by base antigen, not by the
+    exact (often payload- or bispecific-suffixed) target_harmonized string."""
+    k = key
+    p = norm_key(payload_short) if payload_short else ""
+    if p and k.endswith("-" + p):
+        k = k[: -(len(p) + 1)]
+    return [a.strip() for a in k.split("|") if a.strip()] or [key]
+
+
 def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
-    """One pass over the IP master. Returns by_target[key] with a cross-modality
-    lock count (L1) and per-modality grounded / use counts (L2 / L3)."""
+    """One pass over the IP master. Returns (idx, epitope_lock, key_components):
+    idx            -- by_target[key] with a cross-modality lock count (L1,
+                      exact target_harmonized match) and per-modality
+                      grounded / use counts (L2 / L3).
+    epitope_lock   -- base-antigen-pooled lock count (L1 pooled across every
+                      payload/bispecific variant sharing that base antigen) --
+                      see _base_antigen_components.
+    key_components -- key -> list of base antigen component(s), cached so
+                      run() can look up a node's own pooled epitope lock.
+    """
     idx = defaultdict(lambda: {"lock": 0, "grounded_all": 0, "broad": 0,
                                "by_mod": defaultdict(lambda: {"grounded": 0, "l3": 0}),
                                "modalities": set(), "key_patent": None,
                                "assignee": None, "recent_apd": ""})
+    epitope_lock = defaultdict(int)
+    key_components = {}
     n = 0
     with open(ip_csv, newline="", encoding="utf-8", errors="replace") as f:
         for r in csv.DictReader(f):
@@ -106,6 +131,10 @@ def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
             key = norm_key(r.get(key_col) or r.get("target") or "")
             if not key:
                 continue
+            components = key_components.get(key)
+            if components is None:
+                components = _base_antigen_components(key, r.get("payload_short"))
+                key_components[key] = components
             mod = (str(r.get(mod_col, "")).strip().upper() or "UNSPEC")
             apd = _apd(r)
             dated = bool(apd) and apd <= cut
@@ -117,7 +146,9 @@ def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
                 continue
             b["grounded_all"] += 1
             if W._is_locking_claim(r):
-                b["lock"] += 1                                  # L1: cross-modality
+                b["lock"] += 1                                  # L1: cross-modality (exact key)
+                for c in components:
+                    epitope_lock[c] += 1                         # L1: pooled by base antigen
             m = b["by_mod"][mod]
             m["grounded"] += 1                                  # L2: this modality
             if _in_indication(r, indication_terms) and W._is_use_combo(r):
@@ -128,14 +159,18 @@ def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
                 b["assignee"] = next((a.strip() for a in str(r.get("current_assignee", "")).split("|")
                                       if a.strip()), None)
     print(f"    [ip] {n} patent rows -> {len(idx)} harmonized targets", file=sys.stderr)
-    return idx
+    return idx, epitope_lock, key_components
 
 
-def fto_x(ipb, mod=None):
+def fto_x(ipb, mod=None, epitope_lock=0):
     """Deterministic X (same density fn, weights, scales, hard floor as v3).
     mod=None -> modality-collapsed (L2 = all grounded, L3 = sum over modalities).
-    mod set  -> that modality's L2/L3; L1 stays cross-modality."""
-    n_l1 = ipb["lock"]
+    mod set  -> that modality's L2/L3; L1 stays cross-modality.
+    epitope_lock -- base-antigen-pooled lock count for this node (see
+    build_ip_index); L1 uses whichever is higher, the exact-key lock count or
+    the pooled base-antigen count, since a patent locking the shared antigen
+    binding domain is FTO risk regardless of this node's own payload/format."""
+    n_l1 = max(ipb["lock"], epitope_lock)
     if mod is None:
         n_l2 = ipb["grounded_all"]
         n_l3 = sum(m["l3"] for m in ipb["by_mod"].values())
@@ -174,6 +209,88 @@ OUTCOME_SIGN = {
     "": (0.0, 0.0),
 }
 
+# Curated corrections for specific NCTs where the source data's outcome field
+# is stale ("pending"/"unclear") despite a well-documented, public regulatory
+# or peer-reviewed readout. Keep this list small, explicit, and cited so it
+# stays auditable -- it is NOT a general outcome-inference heuristic. Add
+# entries here only when the public record is unambiguous.
+KNOWN_OUTCOME_OVERRIDES = {
+    # SORAYA (mirvetuximab soravtansine monotherapy, FRa-high platinum-resistant
+    # ovarian cancer) -- positive, basis for the Nov-2022 FDA accelerated approval.
+    "NCT04296890": "positive",
+    # MIRASOL (mirvetuximab soravtansine vs. chemo, FRa-high platinum-resistant
+    # ovarian cancer) -- positive phase 3 confirmatory trial (met PFS and OS),
+    # basis for the 2024 full FDA approval of mirvetuximab soravtansine (Elahere).
+    "NCT04209855": "positive",
+    # FORWARD I (mirvetuximab soravtansine vs. chemo, earlier phase 3) -- did not
+    # meet its primary endpoint in the overall ITT population; a real negative
+    # readout that predates SORAYA/MIRASOL.
+    "NCT02631876": "negative",
+    # KEYNOTE-054 (adjuvant pembrolizumab vs. placebo, resected high-risk Stage III
+    # melanoma) -- positive phase 3 (Eggermont et al., NEJM 2018: RFS benefit;
+    # later confirmed DMFS/OS benefit), basis for the 2019 FDA approval of
+    # pembrolizumab as adjuvant melanoma therapy. Dataset had this mistagged
+    # "terminated"/"trial halted" despite the trial completing and reading out positive.
+    "NCT02362594": "positive",
+    # KEYNOTE-045 (pembrolizumab vs. chemo, 2nd-line advanced/metastatic urothelial
+    # carcinoma) -- positive phase 3 (Bellmunt et al., NEJM 2017), basis for the
+    # 2017 FDA approval of pembrolizumab in previously-treated urothelial cancer.
+    # Dataset had this mistagged "pending".
+    "NCT02256436": "positive",
+    # KEYNOTE-426 (pembrolizumab + axitinib vs. sunitinib, 1st-line advanced/
+    # metastatic renal cell carcinoma) -- positive phase 3 (Rini et al., NEJM
+    # 2019), basis for the 2019 FDA approval of pembrolizumab+axitinib in RCC.
+    # Dataset had this mistagged "pending".
+    "NCT02853331": "positive",
+    # JAVELIN Bladder 100 (avelumab 1st-line maintenance vs. best supportive
+    # care, locally advanced/metastatic urothelial carcinoma) -- positive phase
+    # 3 (Powles et al., NEJM 2020: OS benefit), basis for the 2020 FDA approval
+    # of avelumab maintenance in urothelial cancer. Dataset had this mistagged
+    # "pending" despite ctgov status COMPLETED.
+    "NCT02603432": "positive",
+    # NIAGARA (perioperative durvalumab + chemo vs. chemo alone, muscle-
+    # invasive bladder cancer) -- positive phase 3 (Powles et al., NEJM 2024:
+    # EFS benefit), basis for the March-2024 FDA approval of durvalumab in
+    # MIBC. Dataset had this mistagged "ongoing" (ctgov ACTIVE_NOT_RECRUITING
+    # reflects long-term follow-up, not an unread primary endpoint).
+    "NCT03732677": "positive",
+    # JAVELIN Renal 101 (avelumab + axitinib vs. sunitinib, 1st-line advanced
+    # renal cell carcinoma) -- positive phase 3 (Motzer et al., NEJM 2019: PFS
+    # benefit), basis for the 2019 FDA approval of avelumab+axitinib in RCC.
+    # Dataset had this mistagged "pending" despite ctgov status COMPLETED.
+    "NCT02684006": "positive",
+    # KEYNOTE-164 (pembrolizumab monotherapy, previously-treated MSI-H/dMMR
+    # metastatic colorectal cancer) -- positive (Le et al., J Clin Oncol 2020:
+    # ORR ~33% cohort A / 33% cohort B), basis for the 2017 tissue-agnostic
+    # MSI-H/dMMR FDA approval of pembrolizumab (label explicitly covers CRC)
+    # and the 2020 full CRC-specific approval. Dataset had this mistagged
+    # "terminated" despite the trial completing and reading out positive.
+    "NCT02460198": "positive",
+    # KEYNOTE-177 (pembrolizumab monotherapy vs. investigator's-choice chemo,
+    # 1st-line MSI-H/dMMR metastatic colorectal cancer) -- positive phase 3
+    # (Andre et al., NEJM 2020: PFS benefit), basis for the June-2020 FDA
+    # approval of 1st-line pembrolizumab in MSI-H/dMMR mCRC. Dataset had this
+    # mistagged "pending" despite the trial's primary PFS endpoint reading out
+    # positive years earlier.
+    "NCT02563002": "positive",
+}
+
+# Curated corrections for specific NCTs where the source data's harmonized
+# target key wrongly folds a randomized comparator arm's drugs into the join
+# key of a MONOTHERAPY-vs-standard-of-care trial (the trial tests one agent
+# against chemo +/- other biologics chosen by the investigator; those
+# comparator-arm drugs are not co-administered with the investigational
+# agent). Keep this list small, explicit and cited, exactly like
+# KNOWN_OUTCOME_OVERRIDES above -- NOT a general re-harmonization heuristic.
+KNOWN_TARGET_KEY_OVERRIDES = {
+    # KEYNOTE-177: pembrolizumab (anti-PD-1) MONOTHERAPY vs. mFOLFOX6/FOLFIRI
+    # +/- bevacizumab (VEGF) or cetuximab (EGFR) in the CONTROL arm only.
+    # Source data lumps all four drug classes into "PD-1|VEGF|EGFR" because
+    # harmonization pooled every intervention listed on the trial record
+    # across both arms; the actual biology under test is anti-PD-1 alone.
+    "NCT02563002": "PD-1",
+}
+
 
 def build_clin_index(clin_csv, *, cut, key_col, mod_col):
     cut_year = int(cut[:4]) if cut[:4].isdigit() else 9999
@@ -182,7 +299,8 @@ def build_clin_index(clin_csv, *, cut, key_col, mod_col):
     with open(clin_csv, newline="", encoding="utf-8", errors="replace") as f:
         for r in csv.DictReader(f):
             n += 1
-            key = norm_key(r.get(key_col) or r.get("target") or "")
+            nct = str(r.get("nct") or r.get("nct_id") or "").strip().upper()
+            key = norm_key(KNOWN_TARGET_KEY_OVERRIDES.get(nct) or r.get(key_col) or r.get("target") or "")
             if not key:
                 continue
             mod = (str(r.get(mod_col, "")).strip().upper() or "UNSPEC")
@@ -190,7 +308,8 @@ def build_clin_index(clin_csv, *, cut, key_col, mod_col):
             sy = int(sd[:4]) if sd[:4].isdigit() else None
             if sy is not None and sy > cut_year:
                 continue
-            label = (str(r.get("outcome_enriched", "")).strip().lower()
+            label = (KNOWN_OUTCOME_OVERRIDES.get(nct)
+                     or str(r.get("outcome_enriched", "")).strip().lower()
                      or str(r.get("outcome", "")).strip().lower())
             sign, atten = OUTCOME_SIGN.get(label, (0.0, 0.0))
             ph, _ = W._phase_from_csv(r.get("phase") or r.get("ctgov_phase"))
@@ -226,11 +345,11 @@ def clinical_y(trials):
 # JOIN + PLACE + WRITE
 # =============================================================================
 def run(ip_csv, clin_csv, as_of, indication_terms, outdir, key_col, mod_col,
-        by_modality, sample_n, seed):
+        by_modality, sample_n, seed, chart_title=None):
     cut = as_of.replace("-", "")
     mode = "target x modality" if by_modality else "target (modality-collapsed)"
     print(f"\nMULTI-TARGET white-space (deterministic) — as of {as_of} — mode: {mode}", file=sys.stderr)
-    ip = build_ip_index(ip_csv, cut=cut, indication_terms=indication_terms,
+    ip, epitope_lock, key_components = build_ip_index(ip_csv, cut=cut, indication_terms=indication_terms,
                         key_col=key_col, mod_col=mod_col)
     clin = build_clin_index(clin_csv, cut=cut, key_col=key_col, mod_col=mod_col)
 
@@ -275,7 +394,8 @@ def run(ip_csv, clin_csv, as_of, indication_terms, outdir, key_col, mod_col,
         if ipb is None:
             x = None; l1 = l2 = l3 = 0.0; lock = 0; xstatus = "UNRESOLVED_no_grounded_patents"
         else:
-            x, l1, l2, l3, lock, xstatus = fto_x(ipb, mod=m)
+            node_epitope_lock = max((epitope_lock.get(c, 0) for c in key_components.get(t, [t])), default=0)
+            x, l1, l2, l3, lock, xstatus = fto_x(ipb, mod=m, epitope_lock=node_epitope_lock)
         trials = clin.get(t, {}).get(m, {"trials": [], "n": 0}) if by_modality else \
             {"trials": [tr for mm in clin.get(t, {}).values() for tr in mm["trials"]],
              "n": sum(mm["n"] for mm in clin.get(t, {}).values())}
@@ -298,7 +418,7 @@ def run(ip_csv, clin_csv, as_of, indication_terms, outdir, key_col, mod_col,
     os.makedirs(outdir, exist_ok=True)
     _write_master(rows, outdir)
     _write_report(rows, outdir, as_of, mode, len(ip), len(clin))
-    _plot(rows, outdir, by_modality)
+    _plot(rows, outdir, by_modality, chart_title=chart_title)
     print("done.", file=sys.stderr)
     return rows
 
@@ -348,38 +468,72 @@ _MOD_COLOR = {"MAB": "tab:blue", "BISPECIFIC": "tab:orange", "ADC": "tab:red",
               "BITE": "tab:green", "PROTAC": "tab:purple", "CAR-T": "tab:brown",
               "RADIOLIGAND": "tab:pink"}
 
+# Quadrant name -> (corner color, x, y, ha, va) in axes-fraction coords, matching
+# W.quadrant()'s hi/crowded split (low X = open IP, high Y = validated clinical).
+_QUAD_COLOR = {"TRUE WHITE SPACE": "#1a9850", "BATTLEGROUND": "#fdae61",
+               "R&D TRAP": "#74add1", "RED FLAGS": "#d73027"}
+_QUAD_CORNER = {"TRUE WHITE SPACE": (0.015, 0.985, "left", "top"),
+                "BATTLEGROUND": (0.985, 0.985, "right", "top"),
+                "R&D TRAP": (0.015, 0.015, "left", "bottom"),
+                "RED FLAGS": (0.985, 0.015, "right", "bottom")}
 
-def _plot(rows, outdir, by_modality):
+
+def _plot(rows, outdir, by_modality, chart_title=None):
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
+        import matplotlib.patheffects as pe
     except Exception as e:
         print(f"    [plot] skipped ({e})", file=sys.stderr); return
     placed = [r for r in rows if r["x_resolved"] and r["y_resolved"]]
     if not placed:
         print("    [plot] skipped (no placed nodes)", file=sys.stderr); return
-    fig, ax = plt.subplots(figsize=(9, 8))
+    # Large canvas + large markers/labels so the chart is readable on its own
+    # (not just via the underlying tables) -- bumped up from the original
+    # 9x8in / s=30 / fontsize=5.5 per explicit executive-readability request.
+    fig, ax = plt.subplots(figsize=(18, 15))
+    # Faint quadrant background shading so TRUE WHITE SPACE / BATTLEGROUND /
+    # R&D TRAP / RED FLAGS are visually distinguishable even before reading labels.
+    from matplotlib.patches import Rectangle
+    xlo, xhi, ylo, yhi = -0.02, 1.02, -0.02, 1.02
+    xs, ys = W.CROWDING_SPLIT, W.PERF_SPLIT
+    ax.add_patch(Rectangle((xlo, ys), xs - xlo, yhi - ys, color=_QUAD_COLOR["TRUE WHITE SPACE"], alpha=0.07, zorder=0, lw=0))
+    ax.add_patch(Rectangle((xs, ys), xhi - xs, yhi - ys, color=_QUAD_COLOR["BATTLEGROUND"], alpha=0.07, zorder=0, lw=0))
+    ax.add_patch(Rectangle((xlo, ylo), xs - xlo, ys - ylo, color=_QUAD_COLOR["R&D TRAP"], alpha=0.07, zorder=0, lw=0))
+    ax.add_patch(Rectangle((xs, ylo), xhi - xs, ys - ylo, color=_QUAD_COLOR["RED FLAGS"], alpha=0.07, zorder=0, lw=0))
     seen = set()
+    label_outline = [pe.withStroke(linewidth=3, foreground="white")]
     for r in placed:
         m = r["modality"]
         c = _MOD_COLOR.get(m, "grey")
-        ax.scatter(r["epitope_crowding_X"], r["clinical_performance_Y"], s=30, alpha=0.75,
-                   color=c, label=m if m not in seen else None)
+        ax.scatter(r["epitope_crowding_X"], r["clinical_performance_Y"], s=210, alpha=0.85,
+                   color=c, edgecolors="black", linewidths=0.8, label=m if m not in seen else None)
         seen.add(m)
         ax.annotate(f"{r['target_harmonized']}", (r["epitope_crowding_X"], r["clinical_performance_Y"]),
-                    fontsize=5.5, alpha=0.7)
-    ax.axvline(W.CROWDING_SPLIT, color="grey", lw=0.8, ls="--")
-    ax.axhline(W.PERF_SPLIT, color="grey", lw=0.8, ls="--")
+                    fontsize=16, fontweight="bold", alpha=0.95,
+                    xytext=(7, 7), textcoords="offset points",
+                    path_effects=label_outline)
+    ax.axvline(W.CROWDING_SPLIT, color="grey", lw=1.2, ls="--")
+    ax.axhline(W.PERF_SPLIT, color="grey", lw=1.2, ls="--")
     ax.set_xlim(-0.02, 1.02); ax.set_ylim(-0.02, 1.02)
-    ax.set_xlabel("FTO / epitope crowding  X  (0 open → 1 crowded)")
-    ax.set_ylabel("Clinical performance  Y  (0 failed → 1 validated)")
+    quad_counts = {q: sum(1 for r in placed if r["quadrant"] == q) for q in W.ALL_QUADRANTS}
+    for q, (hx, hy, ha, va) in _QUAD_CORNER.items():
+        ax.text(hx, hy, f"{q}  ({quad_counts.get(q, 0)})", color=_QUAD_COLOR[q], fontsize=15,
+                fontweight="bold", ha=ha, va=va, transform=ax.transAxes,
+                bbox=dict(boxstyle="round,pad=0.3", fc="white", ec=_QUAD_COLOR[q], alpha=0.9))
+    ax.set_xlabel("FTO / epitope crowding  X  (0 open → 1 crowded)", fontsize=17)
+    ax.set_ylabel("Clinical performance  Y  (0 failed → 1 validated)", fontsize=17)
     ax.set_title(f"Multi-target 2x2 (deterministic) — {len(placed)} nodes"
-                 + (" — by modality" if by_modality else ""))
+                 + (" — by modality" if by_modality else ""), fontsize=19)
+    ax.tick_params(axis="both", labelsize=14)
     if by_modality:
-        ax.legend(fontsize=7, loc="lower left", title="modality")
+        ax.legend(fontsize=14, loc="lower left", title="modality", title_fontsize=15)
+    if chart_title:
+        fig.suptitle(chart_title, fontsize=26, fontweight="bold")
     p = os.path.join(outdir, "multitarget_2x2.png")
-    fig.tight_layout(); fig.savefig(p, dpi=150); plt.close(fig)
+    fig.tight_layout(rect=[0, 0, 1, 0.94] if chart_title else [0, 0, 1, 1])
+    fig.savefig(p, dpi=170); plt.close(fig)
     print(f"    [out] {p}", file=sys.stderr)
 
 
