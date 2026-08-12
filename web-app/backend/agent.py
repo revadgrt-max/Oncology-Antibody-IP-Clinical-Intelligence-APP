@@ -153,8 +153,11 @@ def ask_agent(user_query, model="gpt-4o-mini", max_rounds=4):
         # Force a tool call on the first round -- otherwise a small model can narrate its *intent*
         # instead of actually invoking a function. Subsequent rounds go back to "auto".
         tool_choice = "required" if round_idx == 0 else "auto"
+        # temperature=0 + a fixed seed: the underlying tools/engine are fully deterministic, so the
+        # only remaining source of run-to-run variation is the LLM's own query -> tool-args parsing.
         resp = client.chat.completions.create(
-            model=model, messages=messages, tools=TOOLS_SCHEMA, tool_choice=tool_choice)
+            model=model, messages=messages, tools=TOOLS_SCHEMA, tool_choice=tool_choice,
+            temperature=0, seed=42)
         msg = resp.choices[0].message
         if not msg.tool_calls:
             return {"narrative": msg.content, "tool_calls": tool_call_log, "table": last_table, "error": None}
