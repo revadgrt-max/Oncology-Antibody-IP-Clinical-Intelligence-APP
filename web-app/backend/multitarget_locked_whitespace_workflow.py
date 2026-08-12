@@ -80,6 +80,14 @@ def _in_indication(row, terms):
     return any(t in ind for t in terms)
 
 
+# Generic T-cell-engaging anchor arms reused across dozens of otherwise-unrelated
+# bispecific programs (e.g. CD3 pairs with STEAP1, BCMA, DLL3, HER2, ...). These are
+# NOT a real shared disease target -- pooling epitope crowding through them falsely
+# drags every unrelated bispecific's own target into high crowding. Same convention
+# already used to drop bare "CD3" as a standalone node in tools.py::run_whitespace_2x2.
+GENERIC_EFFECTOR_ARMS = {"CD3", "TCR"}
+
+
 def _base_antigen_components(key, payload_short):
     """Base antigen component(s) for EPITOPE-level crowding pooling: strips a
     trailing '-<payload_short>' suffix (exact match, same convention as the
@@ -87,12 +95,16 @@ def _base_antigen_components(key, payload_short):
     bispecifics. A patent that locks up an antibody's binding domain (e.g. an
     anti-HER2 antibody) is FTO risk for ANY payload/format built on that same
     antibody, so epitope crowding must be pooled by base antigen, not by the
-    exact (often payload- or bispecific-suffixed) target_harmonized string."""
+    exact (often payload- or bispecific-suffixed) target_harmonized string.
+    Generic effector-recruiting arms (see GENERIC_EFFECTOR_ARMS) are excluded from
+    pooling unless they're the ONLY component (e.g. a bare 'CD3' key)."""
     k = key
     p = norm_key(payload_short) if payload_short else ""
     if p and k.endswith("-" + p):
         k = k[: -(len(p) + 1)]
-    return [a.strip() for a in k.split("|") if a.strip()] or [key]
+    parts = [a.strip() for a in k.split("|") if a.strip()]
+    real = [a for a in parts if a not in GENERIC_EFFECTOR_ARMS]
+    return real or parts or [key]
 
 
 def build_ip_index(ip_csv, *, cut, indication_terms, key_col, mod_col):
