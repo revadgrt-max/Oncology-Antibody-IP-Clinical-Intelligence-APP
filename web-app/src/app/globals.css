@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0b1220;
-  --foreground: #e6edf5;
+  --background: #f2e4cd;
+  --foreground: #3b2416;
 }
 
 @theme inline {
@@ -18,15 +18,6 @@ body {
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
 
-/* Slow-drifting aurora blobs used as the app's ambient background. */
-@keyframes drift-a {
-  0%, 100% { transform: translate(-5%, -8%) scale(1); }
-  50% { transform: translate(8%, 6%) scale(1.15); }
-}
-@keyframes drift-b {
-  0%, 100% { transform: translate(6%, 4%) scale(1); }
-  50% { transform: translate(-8%, -6%) scale(1.1); }
-}
 @keyframes fade-in-up {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -38,16 +29,17 @@ body {
 /* Thin, subtle scrollbars for the results table / page. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+  scrollbar-color: rgba(59, 36, 22, 0.3) transparent;
 }
 *::-webkit-scrollbar {
   height: 8px;
   width: 8px;
 }
 *::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.3);
+  background: rgba(59, 36, 22, 0.25);
   border-radius: 999px;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.5);
+  background: rgba(59, 36, 22, 0.4);
 }
+
