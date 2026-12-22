@@ -9,9 +9,10 @@ from openai import OpenAI
 from .tools import KNOWN_VOCAB, TOOL_REGISTRY, ToolError, _IP_SORT_COLS
 
 # An OpenRouter key, if set, takes priority over OPENAI_API_KEY. Env var names are case-sensitive, so
-# the spellings people commonly use are all accepted.
-_OPENROUTER_KEY_NAMES = ("OPENROUTER_API_KEY", "OPEN_ROUTER_API_KEY", "open_router_api_key")
-_openrouter_key = next((k for k in (os.environ.get(n, "").strip() for n in _OPENROUTER_KEY_NAMES) if k), None)
+# match ignoring case: OPENROUTER_API_KEY and OPEN_ROUTER_API_KEY work in any capitalisation.
+_openrouter_key = next(
+    (v.strip() for k, v in sorted(os.environ.items())
+     if k.upper() in ("OPENROUTER_API_KEY", "OPEN_ROUTER_API_KEY") and v.strip()), None)
 
 if _openrouter_key:
     client = OpenAI(api_key=_openrouter_key, base_url="https://openrouter.ai/api/v1")

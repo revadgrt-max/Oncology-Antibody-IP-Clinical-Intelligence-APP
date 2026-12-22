@@ -32,7 +32,7 @@ Environment Variables) before deploying -- `api/query.py` does not load any `.en
 file itself.
 
 To use OpenRouter instead of OpenAI, set `OPENROUTER_API_KEY` (`OPEN_ROUTER_API_KEY` also
-works) and redeploy. It takes priority over `OPENAI_API_KEY`, and the base URL and model
+works, in any capitalisation) and redeploy. It takes priority over `OPENAI_API_KEY`, and the base URL and model
 (`openai/gpt-4o-mini`) are set automatically. `OPENAI_MODEL` optionally overrides the model.
 
 ## Running standalone (for testing without the Next.js server)
