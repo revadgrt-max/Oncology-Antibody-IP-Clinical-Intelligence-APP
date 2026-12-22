@@ -61,16 +61,16 @@ export function ResultsChart({ columns, rows }: { columns: string[]; rows: Row[]
   if (data.every((d) => d.value === 0)) return null;
 
   return (
-    <div className="rounded-2xl border border-black/10 bg-white/60 p-4 shadow-lg shadow-black/5 backdrop-blur-xl sm:p-5">
-      <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-amber-800/70">
+    <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 shadow-lg shadow-black/20 backdrop-blur-xl sm:p-5">
+      <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-sky-300/70">
         {picked.value.replace(/_/g, " ")} by {picked.label.replace(/_/g, " ")}
       </p>
       <ResponsiveContainer width="100%" height={280}>
         <BarChart data={data} margin={{ top: 4, right: 12, left: 20, bottom: 56 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(59,36,22,0.1)" vertical={false} />
+          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" vertical={false} />
           <XAxis
             dataKey="name"
-            tick={{ fill: "#57534e", fontSize: 11 }}
+            tick={{ fill: "#94a3b8", fontSize: 11 }}
             tickFormatter={(value: string) => {
               const short = shortenSponsorName(value);
               return short.length > 16 ? `${short.slice(0, 15)}\u2026` : short;
@@ -80,17 +80,17 @@ export function ResultsChart({ columns, rows }: { columns: string[]; rows: Row[]
             interval={0}
             height={70}
           />
-          <YAxis tick={{ fill: "#57534e", fontSize: 11 }} width={40} allowDecimals={false} />
+          <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} width={40} allowDecimals={false} />
           <Tooltip
-            cursor={{ fill: "rgba(59,36,22,0.05)" }}
+            cursor={{ fill: "rgba(255,255,255,0.05)" }}
             contentStyle={{
-              background: "rgba(255,255,255,0.97)",
-              border: "1px solid rgba(59,36,22,0.12)",
+              background: "rgba(15,23,42,0.95)",
+              border: "1px solid rgba(255,255,255,0.1)",
               borderRadius: 10,
               fontSize: 12,
             }}
-            labelStyle={{ color: "#292524" }}
-            itemStyle={{ color: "#92400e" }}
+            labelStyle={{ color: "#e2e8f0" }}
+            itemStyle={{ color: "#38bdf8" }}
           />
           <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={48}>
             {data.map((_, i) => (

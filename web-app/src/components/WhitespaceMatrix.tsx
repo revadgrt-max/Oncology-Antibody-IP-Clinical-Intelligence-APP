@@ -73,8 +73,8 @@ export function WhitespaceMatrix({ columns, rows }: { columns: string[]; rows: R
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="rounded-2xl border border-black/10 bg-white/60 p-4 shadow-lg shadow-black/5 backdrop-blur-xl sm:p-5">
-        <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-amber-800/70">
+      <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 shadow-lg shadow-black/20 backdrop-blur-xl sm:p-5">
+        <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-sky-300/70">
           2x2 whitespace matrix -- {plotted.length} target(s) placed
         </p>
         <ResponsiveContainer width="100%" height={360}>
@@ -100,22 +100,22 @@ export function WhitespaceMatrix({ columns, rows }: { columns: string[]; rows: R
                 />
               )
             )}
-            <ReferenceLine x={0.5} stroke="rgba(59,36,22,0.2)" strokeDasharray="4 4" />
-            <ReferenceLine y={0.5} stroke="rgba(59,36,22,0.2)" strokeDasharray="4 4" />
+            <ReferenceLine x={0.5} stroke="rgba(255,255,255,0.18)" strokeDasharray="4 4" />
+            <ReferenceLine y={0.5} stroke="rgba(255,255,255,0.18)" strokeDasharray="4 4" />
             <XAxis
               type="number"
               dataKey="x"
               domain={[0, 1]}
-              tick={{ fill: "#57534e", fontSize: 11 }}
-              label={{ value: "IP / epitope crowding →", position: "insideBottom", offset: -14, fill: "#44403c", fontSize: 11 }}
+              tick={{ fill: "#94a3b8", fontSize: 11 }}
+              label={{ value: "IP / epitope crowding →", position: "insideBottom", offset: -14, fill: "#64748b", fontSize: 11 }}
             />
             <YAxis
               type="number"
               dataKey="y"
               domain={[0, 1]}
-              tick={{ fill: "#57534e", fontSize: 11 }}
+              tick={{ fill: "#94a3b8", fontSize: 11 }}
               width={40}
-              label={{ value: "Clinical performance →", angle: -90, position: "insideLeft", fill: "#44403c", fontSize: 11 }}
+              label={{ value: "Clinical performance →", angle: -90, position: "insideLeft", fill: "#64748b", fontSize: 11 }}
             />
             <Tooltip
               cursor={{ strokeDasharray: "3 3" }}
@@ -123,10 +123,10 @@ export function WhitespaceMatrix({ columns, rows }: { columns: string[]; rows: R
                 if (!active || !payload?.length) return null;
                 const d = payload[0].payload as { target: string; quadrant: string; x: number; y: number };
                 return (
-                  <div className="rounded-lg border border-black/10 bg-white/97 px-3 py-2 text-xs text-stone-800 shadow-lg">
+                  <div className="rounded-lg border border-white/10 bg-slate-900/95 px-3 py-2 text-xs text-slate-200 shadow-lg">
                     <p className="font-semibold">{formatTarget(d.target)}</p>
-                    <p className="text-stone-500">{d.quadrant}</p>
-                    <p className="mt-1 text-stone-500">crowding {d.x.toFixed(2)} · performance {d.y.toFixed(2)}</p>
+                    <p className="text-slate-400">{d.quadrant}</p>
+                    <p className="mt-1 text-slate-400">crowding {d.x.toFixed(2)} · performance {d.y.toFixed(2)}</p>
                   </div>
                 );
               }}
@@ -149,22 +149,22 @@ export function WhitespaceMatrix({ columns, rows }: { columns: string[]; rows: R
         {(Object.entries(QUADRANTS) as [QuadrantName, (typeof QUADRANTS)[QuadrantName]][]).map(([name, q]) => (
           <div
             key={name}
-            className="rounded-2xl border border-black/10 bg-white/50 p-4 shadow-lg shadow-black/5 backdrop-blur-xl"
+            className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 shadow-lg shadow-black/20 backdrop-blur-xl"
           >
             <div className="mb-2 flex items-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: q.color }} />
-              <p className="text-sm font-semibold text-stone-900">{name}</p>
-              <span className="ml-auto text-xs text-stone-500">{grouped[name].length}</span>
+              <p className="text-sm font-semibold text-slate-100">{name}</p>
+              <span className="ml-auto text-xs text-slate-500">{grouped[name].length}</span>
             </div>
-            <p className="mb-2 text-[11px] text-stone-500">{q.blurb}</p>
+            <p className="mb-2 text-[11px] text-slate-500">{q.blurb}</p>
             {grouped[name].length === 0 ? (
-              <p className="text-xs text-stone-500">No targets placed here.</p>
+              <p className="text-xs text-slate-500">No targets placed here.</p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {grouped[name].map((t) => (
                   <span
                     key={t}
-                    className="rounded-full border border-black/10 bg-white/70 px-2.5 py-1 text-xs text-stone-800"
+                    className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs text-slate-200"
                   >
                     {formatTarget(t)}
                   </span>
