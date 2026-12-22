@@ -120,8 +120,42 @@ heuristic first-segment of a multi-assignee field) -- do not smooth these over.
 6. Be concise and board-appropriate: lead with the headline finding, then supporting detail.
 7. For run_whitespace_2x2 results specifically: the UI already renders a full quadrant scatter plot and \
 per-quadrant target lists, so do NOT repeat a per-target/per-quadrant breakdown in your narrative. Keep it \
-to 2-3 sentences: the total node count, how many targets fell in each quadrant, and one headline callout \
-(e.g. the strongest TRUE WHITE SPACE candidate) -- nothing more."""
+to 2-3 sentences: how many of total_nodes were placed (placed_nodes) and how many are unresolved, the \
+quadrant_counts, and one headline callout (e.g. the strongest TRUE WHITE SPACE candidate) -- nothing more. \
+Copy those counts exactly from the tool result; never count rows yourself, and never describe unresolved \
+nodes as belonging to a quadrant."""
+
+
+_MAX_ROWS = 50
+_QUADRANTS = ("TRUE WHITE SPACE", "BATTLEGROUND", "R&D TRAP", "RED FLAGS")
+
+
+def _whitespace_payloads(df, note):
+    """Returns (model_payload, ui_payload) for a 2x2 result.
+
+    Most nodes are UNRESOLVED (no quadrant), and a plain head(50) silently dropped whole quadrants --
+    TRUE WHITE SPACE first. The UI gets every placed node; the model gets exact counts over all nodes
+    plus the top few per quadrant, so it never has to count rows itself."""
+    by_strength = df.sort_values(["clinical_performance_Y", "clinical_decisive_n"], ascending=False)
+    placed = by_strength[by_strength["quadrant"].isin(_QUADRANTS)]
+    counts = {q: int((placed["quadrant"] == q).sum()) for q in _QUADRANTS}
+    unresolved = len(df) - len(placed)
+    note = (f"{note} {len(placed)} of {len(df)} placed in a quadrant ("
+            + ", ".join(f"{q}: {n}" for q, n in counts.items())
+            + f"); {unresolved} UNRESOLVED (not enough clinical or patent evidence to place).")
+
+    def rows(frame):
+        return json.loads(frame.to_json(orient="records"))
+
+    columns = list(df.columns)
+    ui_rows = placed if len(placed) else df.head(_MAX_ROWS)
+    top = placed.groupby("quadrant", sort=False).head(5) if len(placed) else df.head(5)
+    model_payload = {
+        "note": note, "columns": columns, "total_nodes": len(df), "placed_nodes": len(placed),
+        "quadrant_counts": counts, "unresolved_nodes": unresolved,
+        "top_rows_per_quadrant": rows(top),
+    }
+    return model_payload, {"note": note, "columns": columns, "rows": rows(ui_rows)}
 
 
 def _dispatch_tool_call(name, args_json):
@@ -135,10 +169,13 @@ def _dispatch_tool_call(name, args_json):
         args = json.loads(args_json or "{}")
         args = {k: v for k, v in args.items() if v is not None}
         result_df, note = fn(**args)
+        if name == "run_whitespace_2x2":
+            model_payload, ui_payload = _whitespace_payloads(result_df, note)
+            return json.dumps(model_payload), ui_payload
         payload = {
             "note": note,
             "columns": list(result_df.columns),
-            "rows": json.loads(result_df.head(50).to_json(orient="records")),
+            "rows": json.loads(result_df.head(_MAX_ROWS).to_json(orient="records")),
             "row_count_returned": len(result_df),
         }
         return json.dumps(payload), payload
