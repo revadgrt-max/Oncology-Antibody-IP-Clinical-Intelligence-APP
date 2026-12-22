@@ -8,11 +8,19 @@ from openai import OpenAI
 
 from .tools import KNOWN_VOCAB, TOOL_REGISTRY, ToolError, _IP_SORT_COLS
 
-client = OpenAI()
+# An OpenRouter key, if set, takes priority over OPENAI_API_KEY. Env var names are case-sensitive, so
+# the spellings people commonly use are all accepted.
+_OPENROUTER_KEY_NAMES = ("OPENROUTER_API_KEY", "OPEN_ROUTER_API_KEY", "open_router_api_key")
+_openrouter_key = next((k for k in (os.environ.get(n, "").strip() for n in _OPENROUTER_KEY_NAMES) if k), None)
 
-# Override with OPENAI_MODEL when OPENAI_BASE_URL points at another OpenAI-compatible provider,
-# e.g. OpenRouter, which names this model "openai/gpt-4o-mini".
-DEFAULT_MODEL = os.environ.get("OPENAI_MODEL", "").strip() or "gpt-4o-mini"
+if _openrouter_key:
+    client = OpenAI(api_key=_openrouter_key, base_url="https://openrouter.ai/api/v1")
+else:
+    client = OpenAI()
+
+# OPENAI_MODEL overrides the model name. OpenRouter prefixes model names with the vendor.
+DEFAULT_MODEL = os.environ.get("OPENAI_MODEL", "").strip() or (
+    "openai/gpt-4o-mini" if _openrouter_key else "gpt-4o-mini")
 
 TOOLS_SCHEMA = [
     {"type": "function", "function": {
