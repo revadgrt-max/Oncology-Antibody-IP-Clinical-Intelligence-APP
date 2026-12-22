@@ -2,12 +2,17 @@
 (input/app_data_analytics.ipynb), adapted to return a structured result dict (for the web API route)
 instead of just printing to a notebook cell."""
 import json
+import os
 
 from openai import OpenAI
 
 from .tools import KNOWN_VOCAB, TOOL_REGISTRY, ToolError, _IP_SORT_COLS
 
 client = OpenAI()
+
+# Override with OPENAI_MODEL when OPENAI_BASE_URL points at another OpenAI-compatible provider,
+# e.g. OpenRouter, which names this model "openai/gpt-4o-mini".
+DEFAULT_MODEL = os.environ.get("OPENAI_MODEL", "").strip() or "gpt-4o-mini"
 
 TOOLS_SCHEMA = [
     {"type": "function", "function": {
@@ -136,7 +141,7 @@ def _dispatch_tool_call(name, args_json):
         return json.dumps(payload), payload
 
 
-def ask_agent(user_query, model="gpt-4o-mini", max_rounds=4):
+def ask_agent(user_query, model=DEFAULT_MODEL, max_rounds=4):
     """Runs the full NLQ -> tool-call -> narration loop for one user question.
 
     Returns a dict: {

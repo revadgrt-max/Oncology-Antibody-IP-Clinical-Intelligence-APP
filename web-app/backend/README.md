@@ -31,6 +31,12 @@ Set `OPENAI_API_KEY` as a Vercel project environment variable (Project Settings 
 Environment Variables) before deploying -- `api/query.py` does not load any `.env`
 file itself.
 
+To use OpenRouter instead of OpenAI, set all three (then redeploy):
+
+- `OPENAI_API_KEY` -- the OpenRouter key
+- `OPENAI_BASE_URL` -- `https://openrouter.ai/api/v1`
+- `OPENAI_MODEL` -- `openai/gpt-4o-mini` (defaults to `gpt-4o-mini` when unset)
+
 ## Running standalone (for testing without the Next.js server)
 
 ```bash
