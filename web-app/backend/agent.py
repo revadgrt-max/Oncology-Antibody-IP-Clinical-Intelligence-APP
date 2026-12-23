@@ -178,7 +178,10 @@ def _dispatch_tool_call(name, args_json):
             "rows": json.loads(result_df.head(_MAX_ROWS).to_json(orient="records")),
             "row_count_returned": len(result_df),
         }
-        return json.dumps(payload), payload
+        model_json = json.dumps(payload)
+        if "chart" in result_df.attrs:  # for the UI only
+            payload["chart"] = result_df.attrs["chart"]
+        return model_json, payload
     except ToolError as e:
         payload = {"error": str(e)}
         return json.dumps(payload), payload
@@ -200,6 +203,7 @@ def ask_agent(user_query, model=DEFAULT_MODEL, max_rounds=4):
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_query}]
     tool_call_log = []
     last_table = None
+    last_tool = None
     for round_idx in range(max_rounds):
         # Force a tool call on the first round -- otherwise a small model can narrate its *intent*
         # instead of actually invoking a function. Subsequent rounds go back to "auto".
@@ -218,7 +222,12 @@ def ask_agent(user_query, model=DEFAULT_MODEL, max_rounds=4):
             tool_call_log.append({"name": tc.function.name, "arguments": args})
             result_json, payload = _dispatch_tool_call(tc.function.name, tc.function.arguments)
             if "error" not in payload:
-                last_table = {"columns": payload["columns"], "rows": payload["rows"], "note": payload["note"]}
+                table = {k: payload[k] for k in ("columns", "rows", "note", "chart") if k in payload}
+                # "Compare HER2 and EGFR" is one call per target: keep them all, not just the last.
+                if last_table and tc.function.name == last_tool == "compare_target_ip_vs_clinical":
+                    table["rows"] = last_table["rows"] + [r for r in table["rows"] if r not in last_table["rows"]]
+                    table["note"] = f"{last_table['note']} {table['note']}"
+                last_table, last_tool = table, tc.function.name
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": result_json})
     return {
         "narrative": "The agent did not converge to a final answer within the round limit.",

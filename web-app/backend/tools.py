@@ -2,6 +2,7 @@
 validated Phase-1 notebook (input/app_data_analytics.ipynb) -- every filter is validated against
 KNOWN_VOCAB so the agent can't silently invent a nonexistent value, and every function returns a small,
 already-aggregated pandas DataFrame + a plain-language note, never a raw row dump."""
+import json
 import os
 import re
 import tempfile
@@ -76,6 +77,13 @@ def sort_ip_patents(modality=None, sort_by="filing_year", ascending=True, indica
                  "sponsors filed from.")
     if sort_by == "source_country" and df["source_country"].isna().all():
         note += " NOTE: no source-country data could be derived for these rows."
+    # The listed rows are only a sample, so the UI charts counts over every matching patent instead.
+    # Dates and free-text indications are near-unique per patent, so those fall back to filing year.
+    chart_col = (sort_by if sort_by in ("authority", "source_country", "primary_assignee", "target_harmonized")
+                 else "filing_year")
+    out.attrs["chart"] = {"label": chart_col, "value": "patent_count", "rows": json.loads(
+        df[chart_col].value_counts().rename_axis(chart_col).reset_index(name="patent_count")
+        .to_json(orient="records"))}
     return out, note
 
 

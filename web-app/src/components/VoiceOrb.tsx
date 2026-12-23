@@ -38,8 +38,8 @@ export function VoiceOrb({
     const basePositions = Float32Array.from(geometry.attributes.position.array);
 
     const material = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
+      color: 0x6b3f1f,
+      emissive: 0x8b5a2b,
       emissiveIntensity: 0.5,
       roughness: 0.25,
       metalness: 0.35,
@@ -49,7 +49,7 @@ export function VoiceOrb({
 
     const wireGeometry = new THREE.IcosahedronGeometry(1.05, 1);
     const wireMaterial = new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
+      color: 0xc9975b,
       wireframe: true,
       transparent: true,
       opacity: 0.22,
@@ -57,13 +57,13 @@ export function VoiceOrb({
     const wireSphere = new THREE.Mesh(wireGeometry, wireMaterial);
     scene.add(wireSphere);
 
-    const keyLight = new THREE.PointLight(0x38bdf8, 3, 12);
+    const keyLight = new THREE.PointLight(0xd9a066, 3, 12);
     keyLight.position.set(2, 2, 2.5);
     scene.add(keyLight);
-    const rimLight = new THREE.PointLight(0xf472b6, 1.8, 12);
+    const rimLight = new THREE.PointLight(0x7a3b12, 1.8, 12);
     rimLight.position.set(-2, -1.2, 1.5);
     scene.add(rimLight);
-    scene.add(new THREE.AmbientLight(0x223344, 1.1));
+    scene.add(new THREE.AmbientLight(0x3a2a1a, 1.1));
 
     let raf = 0;
     let t = 0;
@@ -94,8 +94,8 @@ export function VoiceOrb({
       wireSphere.rotation.y -= 0.0025;
       wireSphere.rotation.x -= 0.001;
 
-      const hue = listening ? 0.86 : 0.58; // idle: cyan/blue, listening: magenta/pink
-      color.setHSL(hue, 0.85, 0.55 + (listening ? level * 0.18 : 0));
+      const hue = listening ? 0.05 : 0.08; // idle: dark brown, listening: warm reddish-brown
+      color.setHSL(hue, 0.5, 0.28 + (listening ? level * 0.15 : 0));
       material.color.lerp(color, 0.12);
       material.emissive.lerp(color, 0.12);
       material.emissiveIntensity = 0.45 + (listening ? level * 1.3 : 0.1);
